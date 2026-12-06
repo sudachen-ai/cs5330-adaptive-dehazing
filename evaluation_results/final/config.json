@@ -1,0 +1,56 @@
+{
+  "dcp": {
+    "patch": 15,
+    "omega": 0.9,
+    "t_min": 0.1,
+    "radius": 20,
+    "eps": 0.001
+  },
+  "weight_configs": {
+    "initial": {
+      "brightness_coef": 1.5,
+      "saturation_coef": -1.0,
+      "contrast_coef": -1.0,
+      "gradient_coef": -0.5,
+      "bias": -0.5,
+      "k": 1.0
+    },
+    "b3": {
+      "brightness_coef": 3.0,
+      "saturation_coef": -1.0,
+      "contrast_coef": -1.0,
+      "gradient_coef": -0.5,
+      "bias": -0.5,
+      "k": 1.0
+    },
+    "tuned": {
+      "brightness_coef": 5.0,
+      "saturation_coef": -1.0,
+      "contrast_coef": -4.0,
+      "gradient_coef": -2.0,
+      "bias": -1.0,
+      "k": 1.0
+    }
+  },
+  "blue_correction": {
+    "brightness_threshold": 0.0,
+    "saturation_threshold": 1,
+    "blue_threshold": 0.0,
+    "strength": 1.0,
+    "radius": 30
+  },
+  "alphas": [
+    0.0,
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    1.0
+  ],
+  "resolution": "quarter"
+}
