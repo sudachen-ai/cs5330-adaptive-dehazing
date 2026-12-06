@@ -8,8 +8,12 @@ and dehazed image, with a paired-image evaluation on NH-HAZE, O-HAZE, and RESIDE
 test images the adaptive weight map is within 0.1 dB of a single blend weight.
 The blue-tint correction adds 0.5 to 1.1 dB, but it helps the single-weight
 blend just as much, so the gain comes from the color fix, not from adaptivity.
-On the held-out RESIDE set both the weight map and the blue correction make
-results worse, because both treat sky as haze.
+A weight map learned from the same kind of features on the validation images
+([Learned weight map](#learned-weight-map)) adds about 1 dB on the real-haze
+test images, and here the gain does come from varying the weight across the
+image. On the held-out RESIDE set the hand-made map, the learned map and the
+blue correction all do worse than a single blend weight, because none of them
+can tell sky from haze.
 
 ## Quick start (including VS Code)
 
@@ -44,6 +48,8 @@ python evaluate_heldout.py    # RESIDE, tables only, about 5 minutes on a laptop
 python final_evaluation.py    # final numbers with the validation/test split, about 15 minutes
 python make_figures.py        # success/failure figures in figures/, after final_evaluation.py
 python tmin_sweep.py          # t_min 0.05 to 0.5 on all four sets, about 10 minutes
+python learned_weight.py      # learned weight map, after final_evaluation.py, about 10 minutes
+python make_weight_figure.py  # hand-made vs learned vs oracle weight maps
 ```
 
 Each run saves `original.png`, `dcp.png`, `fixed.png`, `adaptive.png`,
@@ -166,6 +172,76 @@ matched_fixed by the most (top row) and by the least (bottom row).
 ![O-HAZE](figures/o-haze_outdoor_success_failure.jpg)
 ![RESIDE outdoor](figures/reside_outdoor_success_failure.jpg)
 
+### Learned weight map
+
+Script: `learned_weight.py`. Outputs: `evaluation_results/learned_weight/`.
+
+The hand-made score uses fixed coefficients. Here a model predicts the weight
+from local features instead, and it is fitted to the oracle weight (the
+least-squares blend weight computed from the ground truth) on training images.
+
+- Features, all computed without the ground truth: brightness, saturation,
+  contrast, gradient (as before), DCP transmission, dark channel, vertical
+  position in the image, and the local size of the DCP change.
+- Training data: the 79 real-haze validation images only. RESIDE is not used.
+- Model choice: 5-fold cross-validation on the validation images, grouped by
+  scene, by mean SSIM. Linear regression with pairwise products scored 0.6146,
+  gradient-boosted trees 0.6148 (chosen; the two are effectively equal).
+- The chosen model is refit on all 79 images and evaluated once on the test
+  images and RESIDE. The tuned_fixed weight (0.8) and the hand-made `b3` map are
+  the ones selected in the final evaluation above.
+
+Cross-validation on the validation images (PSNR dB / SSIM):
+
+| Method | NH-HAZE (43) | O-HAZE (36) |
+|---|---|---|
+| tuned_fixed | 13.34 / .509 | 17.55 / .732 |
+| hand-made adaptive | 13.45 / .503 | 17.70 / .729 |
+| learned | **14.12 / .513** | **18.52 / .737** |
+| learned + blue | **14.91 / .523** | **19.82 / .748** |
+
+Test images and RESIDE (PSNR dB / SSIM / CIEDE2000):
+
+| Method | NH-HAZE test (11) | O-HAZE test (9) | RESIDE outdoor (492) | RESIDE indoor (50) |
+|---|---|---|---|---|
+| tuned_fixed | 13.82 / .511 / 20.7 | 17.20 / **.670** / 15.9 | **20.12 / .904 / 7.41** | 17.78 / .780 / 9.48 |
+| hand-made adaptive | 14.02 / .506 / 20.1 | 17.15 / .660 / 15.6 | 18.94 / .876 / 8.40 | 17.25 / .762 / 10.14 |
+| learned | 15.08 / .525 / 18.3 | 17.95 / .655 / 14.6 | 19.17 / .876 / 8.31 | 14.85 / .739 / 13.54 |
+| matched_fixed of learned map | 13.92 / .504 / 20.0 | 16.75 / .640 / 15.4 | 20.38 / .891 / 7.31 | 15.50 / .745 / 12.86 |
+| tuned_fixed + blue | 14.19 / .518 / 18.8 | 18.18 / **.681** / 13.5 | 18.97 / .901 / 8.92 | 17.73 / .778 / 9.87 |
+| learned + blue | **15.69 / .533 / 16.3** | **19.24** / .669 / **12.1** | 18.37 / .871 / 9.80 | 14.86 / .737 / 13.90 |
+
+Plain DCP remains best on RESIDE indoor (19.54 / .808 / 7.91).
+
+Paired PSNR differences (win rate in brackets), from `paired_differences.csv`:
+
+| Comparison | NH-HAZE test | O-HAZE test | RESIDE outdoor |
+|---|---|---|---|
+| learned - tuned_fixed | +1.26 dB (91%) | +0.75 dB (67%) | -0.95 dB (35%) |
+| learned - hand-made adaptive | +1.06 dB (91%) | +0.79 dB (67%) | +0.23 dB (51%) |
+| learned - matched_fixed of learned map | +1.16 dB (91%) | +1.20 dB (100%) | -1.21 dB (23%) |
+
+What this shows:
+
+1. On real haze the learned map gains about 1 dB over both the single weight
+   and the hand-made map, and the comparison with its own matched_fixed shows
+   the gain comes from where the weight is placed, not from how much DCP is
+   used overall. This is the spatial gain the hand-made score could not reach.
+   SSIM improves on NH-HAZE but is slightly lower than tuned_fixed on the
+   O-HAZE test images.
+2. On RESIDE the learned map still loses to a single weight. Trained on real
+   haze only, it learns that bright, flat regions need DCP, and on RESIDE those
+   regions are mostly sky (third row of the figure below). The failure has the
+   same cause as before.
+3. Most important features (permutation importance in `selection.json`):
+   saturation, transmission, dark channel, brightness and vertical position.
+
+![Weight maps](figures/weight_maps_hand_learned_oracle.jpg)
+
+The test sets are small (11 and 9 images; the O-HAZE differences vary a lot
+from image to image, standard deviation about 2 dB), so these gains should be
+read as indicative.
+
 ### Transmission floor t_min
 
 Script: `tmin_sweep.py`; results: `evaluation_results/tmin_sweep/summary.csv`.
@@ -272,8 +348,9 @@ Details, an exact decomposition of the PSNR gap, and example figures:
 
 ## Next steps
 
-- A sky cue (bright, flat, upper part of the image) that lowers both the
-  weight and the blue correction, tuned on real-haze validation images only.
+- A sky cue that works for both real and synthetic haze. Position in the image
+  is already a feature of the learned map, but trained on real haze alone it is
+  not enough; real-haze training images with large sky regions would be needed.
 - Export summary tables (CSV) for the saturation and blue-correction sweeps;
   only graphs are committed.
 

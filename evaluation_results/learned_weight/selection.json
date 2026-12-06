@@ -1,0 +1,31 @@
+{
+  "training_images": "79 real-haze validation images",
+  "cv": "5-fold GroupKFold by scene",
+  "criterion": "mean SSIM",
+  "cv_ssim": {
+    "linear": 0.6145865136309515,
+    "trees": 0.614813565076152
+  },
+  "chosen_model": "trees",
+  "features": [
+    "brightness",
+    "saturation",
+    "contrast",
+    "gradient",
+    "transmission",
+    "dark_channel",
+    "row",
+    "dcp_change"
+  ],
+  "stride": 8,
+  "permutation_importance": {
+    "brightness": 0.25795,
+    "saturation": 0.56691,
+    "contrast": 0.07266,
+    "gradient": 0.17317,
+    "transmission": 0.31524,
+    "dark_channel": 0.2928,
+    "row": 0.2446,
+    "dcp_change": 0.13448
+  }
+}
