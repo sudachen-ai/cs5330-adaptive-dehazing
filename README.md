@@ -3,9 +3,13 @@
 A Dark Channel Prior (DCP) baseline plus local-feature blending of the original
 and dehazed image, with a paired-image evaluation on NH-HAZE, O-HAZE, and RESIDE.
 
-**Status:** pipeline and evaluation run end to end. On real paired images the
-adaptive weight map gives almost no gain over a single fixed blend weight, and
-it is worse on the held-out RESIDE set. See [Results](#results).
+**Status:** final evaluation done with a validation/test split
+([Final evaluation](#final-evaluation-validationtest-split)). On the real-haze
+test images the adaptive weight map is within 0.1 dB of a single blend weight.
+The blue-tint correction adds 0.5 to 1.1 dB, but it helps the single-weight
+blend just as much, so the gain comes from the color fix, not from adaptivity.
+On the held-out RESIDE set both the weight map and the blue correction make
+results worse, because both treat sky as haze.
 
 ## Quick start (including VS Code)
 
@@ -37,6 +41,9 @@ Run the paired-image evaluation (needs the extra packages in `requirements.txt`)
 ```bash
 python evaluate_dehazing.py   # NH-HAZE + O-HAZE; settings are constants at the top of the file
 python evaluate_heldout.py    # RESIDE, tables only, about 5 minutes on a laptop CPU
+python final_evaluation.py    # final numbers with the validation/test split, about 15 minutes
+python make_figures.py        # success/failure figures in figures/, after final_evaluation.py
+python tmin_sweep.py          # t_min 0.05 to 0.5 on all four sets, about 10 minutes
 ```
 
 Each run saves `original.png`, `dcp.png`, `fixed.png`, `adaptive.png`,
@@ -89,8 +96,93 @@ PSNR is in dB; higher PSNR and higher SSIM are better. Methods:
   `adaptive`, so `adaptive - matched_fixed` isolates the effect of varying the
   weight across the image.
 - `adaptive`: blend with the per-pixel weight map.
+- `tuned_fixed`: one weight for every pixel of every image, chosen on the
+  validation images.
 
-### NH-HAZE (54 images) and O-HAZE (45 images), initial coefficients
+### Final evaluation (validation/test split)
+
+Script: `final_evaluation.py`. Outputs: `evaluation_results/final/`
+(`headline.csv`, `paired_differences.csv`, `summary_all_methods.csv`,
+`per_image.csv`, `selection.json`, `config.json`).
+
+Protocol:
+
+- NH-HAZE and O-HAZE are split by scene into 79 validation and 20 test images
+  (`splits/real_haze/`, made by `prepare_data.py` with seed 42).
+- Two choices are made on the validation images only, by mean SSIM:
+  the single blend weight for `tuned_fixed` (chosen: 0.8), and the weight-map
+  coefficients (chosen: brightness 3.0, the `b3` set; the later
+  brightness 5 / contrast -4 / gradient -2 set scored 0.6055 against 0.6058,
+  effectively a tie).
+- The test images and RESIDE are evaluated once with those choices.
+  Nothing was chosen on RESIDE.
+- `+blue` applies the blue-tint correction from `dehaze_with_blue_correction.py`
+  (settings from `evaluate_dehazing_blue_adjustment.py`) to that method's output.
+- CIEDE2000 is the mean color difference to the ground truth; lower is better.
+
+Test images and RESIDE (PSNR dB / SSIM / CIEDE2000):
+
+| Method | NH-HAZE test (11) | O-HAZE test (9) | RESIDE outdoor (492) | RESIDE indoor (50) |
+|---|---|---|---|---|
+| dcp | 13.27 / .504 / 22.2 | 16.65 / .670 / 17.3 | 18.35 / .890 / 9.07 | **19.54 / .808 / 7.91** |
+| tuned_fixed (0.8) | 13.82 / .511 / 20.7 | 17.20 / .670 / 15.9 | 20.12 / **.904** / 7.41 | 17.78 / .780 / 9.48 |
+| matched_fixed | 13.94 / .510 / 20.2 | 17.11 / .663 / 15.6 | **20.43** / .901 / **7.21** | 17.64 / .777 / 9.62 |
+| adaptive | 14.02 / .506 / 20.1 | 17.15 / .660 / 15.6 | 18.94 / .876 / 8.40 | 17.25 / .762 / 10.14 |
+| tuned_fixed+blue | 14.19 / **.518** / 18.8 | 18.18 / **.681** / 13.5 | 18.97 / .901 / 8.92 | 17.73 / .778 / 9.87 |
+| matched_fixed+blue | 14.40 / .516 / 18.4 | 18.20 / .675 / 13.2 | 19.33 / .898 / 8.74 | 17.59 / .775 / 10.01 |
+| adaptive+blue | **14.46** / .512 / **18.3** | **18.24** / .672 / **13.2** | 17.99 / .872 / 9.88 | 17.19 / .760 / 10.52 |
+
+Paired differences (mean over images; win rate = share of images where the
+first method has the higher PSNR), from `paired_differences.csv`:
+
+| Comparison | NH-HAZE test | O-HAZE test | RESIDE outdoor |
+|---|---|---|---|
+| adaptive - matched_fixed, PSNR | +0.08 dB (73%) | +0.05 dB (56%) | -1.49 dB (0.6%) |
+| adaptive - matched_fixed, SSIM | -0.004 | -0.003 | -0.025 |
+| matched_fixed+blue - matched_fixed, PSNR | +0.46 dB (82%) | +1.09 dB (89%) | -1.10 dB (10%) |
+| adaptive+blue - matched_fixed+blue, PSNR | +0.06 dB | +0.04 dB | -1.34 dB |
+
+What this shows:
+
+1. Spatial adaptivity: on real haze the weight map beats one weight per image
+   by less than 0.1 dB PSNR and has slightly lower SSIM. On RESIDE outdoor it
+   loses on 489 of 492 images.
+2. Blue correction: it is the largest gain on real haze (+0.5 to +1.1 dB, lower
+   color error), and the gain is the same whether it is added to the single
+   weight or to the weight map. It is a color fix, independent of adaptivity.
+3. Both fail on RESIDE outdoor for the same reason: they cannot tell sky from
+   haze. The weight map gives sky the most DCP, and the blue correction removes
+   blue from real blue sky (see the second row of the RESIDE figure below).
+4. On RESIDE indoor, plain DCP is best and every blend loses to it.
+
+The test sets are small (11 and 9 images), and some coefficient sweeps earlier
+in the project used all 99 real-haze images, including the test scenes. The
+validation/test numbers therefore still carry some optimism.
+
+Figures (`make_figures.py`): for each set, the image where adaptive beats
+matched_fixed by the most (top row) and by the least (bottom row).
+
+![NH-HAZE](figures/nh-haze_outdoor_success_failure.jpg)
+![O-HAZE](figures/o-haze_outdoor_success_failure.jpg)
+![RESIDE outdoor](figures/reside_outdoor_success_failure.jpg)
+
+### Transmission floor t_min
+
+Script: `tmin_sweep.py`; results: `evaluation_results/tmin_sweep/summary.csv`.
+With omega 0.90 the raw transmission is never below 0.1, so the default floor
+t_min=0.1 is almost never reached (under 0.2% of pixels). Raising it changes
+how strong DCP is, not where the weight map puts it:
+
+| RESIDE outdoor | t_min 0.1 | 0.3 | 0.5 |
+|---|---|---|---|
+| DCP PSNR (dB) | 18.35 | 19.31 | 22.07 |
+| adaptive - matched_fixed (dB) | -1.49 | -1.44 | -1.34 |
+| correlation of weight map with oracle weight | -0.89 | -0.88 | -0.78 |
+
+A higher t_min also lowers DCP PSNR on NH-HAZE and O-HAZE (13.15 to 12.99 dB
+and 16.77 to 16.63 dB at 0.5). It does not fix the RESIDE failure.
+
+### Earlier experiments: NH-HAZE (54 images) and O-HAZE (45 images), initial coefficients
 
 Source: `evaluation_results/feature_ablation/baseline/method_comparison.csv`.
 
@@ -168,23 +260,22 @@ Details, an exact decomposition of the PSNR gap, and example figures:
 
 ## Known limitations
 
-- The coefficient sweeps were scored on all 99 NH-HAZE and O-HAZE images.
-  There is no separate validation split in use, so the tuned numbers for those
-  two datasets are optimistic. `prepare_data.py` can create a split, but the
-  evaluation does not read it yet.
+- The earlier coefficient sweeps (brightness, saturation, contrast, gradient,
+  k, blue correction) were scored on all 99 NH-HAZE and O-HAZE images, test
+  scenes included. Only `final_evaluation.py` uses the validation/test split.
+- The real-haze test split is small (20 images), so differences under about
+  0.2 dB are within image-to-image variation.
+- Local brightness and low texture cannot separate dense haze from sky, which
+  limits both the weight map and the blue correction.
 - The saturation experiment committed about 3.8 GB of output images. The
   repository is slow to clone because of this.
 
 ## Next steps
 
-- Lower the weight in sky regions (bright, flat, upper part of the image), or
-  fit the score coefficients to the oracle weight on a training split. See
-  `analysis_reside/FINDINGS.md`.
-- Split NH-HAZE and O-HAZE into validation and test scenes, tune on validation
-  only, and report the test numbers.
-- Export a summary table for the saturation sweep.
-- Pick qualitative examples (one success, one failure per dataset) for the
-  final report.
+- A sky cue (bright, flat, upper part of the image) that lowers both the
+  weight and the blue correction, tuned on real-haze validation images only.
+- Export summary tables (CSV) for the saturation and blue-correction sweeps;
+  only graphs are committed.
 
 Brightness and low texture can reflect scene content rather than haze. The
 weight map is a heuristic blending preference, not a calibrated haze estimate.
